@@ -1,0 +1,9 @@
+**
+!requirements.txt
+!run.py
+!guess/
+!guess/*.py
+!repository/
+!repository/*.py
+!backend/
+!backend/gunicorn.conf.py

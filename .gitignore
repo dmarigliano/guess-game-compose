@@ -12,3 +12,14 @@ db/*
 bin/
 *.lock
 
+.env
+.env.*
+!.env.example
+/backup*.sql
+.DS_Store
+
+# Arquivos de entrega, inclusive em máquinas com exclusões globais de Docker.
+!/backend/Dockerfile
+!/frontend/Dockerfile
+!/docker-compose.yml
+!/db/01-game.sql
