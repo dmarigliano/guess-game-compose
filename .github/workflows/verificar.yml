@@ -1,0 +1,64 @@
+name: Verificar a entrega
+on:
+  push:
+    branches: [revisao-tecnica]
+    paths-ignore: ["**.md"]
+permissions:
+  contents: read
+jobs:
+  validar:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Subir o Compose sem imagens locais da aplicação
+        run: |
+          docker compose config --quiet
+          docker compose up -d --wait --wait-timeout 180
+          docker compose ps
+          test "$(docker compose ps -q backend | wc -l)" -eq 2
+      - name: Criar uma partida pela porta do NGINX e conferir as réplicas
+        run: |
+          api=http://127.0.0.1:8081/api
+          curl -fsS http://127.0.0.1:8081/ | grep 'id="root"'
+          for i in {1..10}; do
+            curl -fsS "$api/health" | jq -e '.status == "ok"'
+          done
+          docker compose logs --no-color frontend | grep 'GET /api/health 200' | grep -oE 'upstream=[0-9.]+:5000' | sort -u | tee /tmp/replicas.txt
+          test "$(wc -l < /tmp/replicas.txt)" -eq 2
+          jogo=$(curl -fsS --json '{"password":"nuvem"}' "$api/create" | jq -er '.game_id | select(length == 8)')
+          echo "Partida $jogo criada pelo frontend"
+          curl -fsS --json '{"guess":"sol"}' "$api/guess/$jogo" | jq -e '.result == "Incorrect. Guess is too short"'
+          curl -fsS --json '{"guess":"nuvem"}' "$api/guess/$jogo" | jq -e '.result == "Correct"'
+          echo "JOGO=$jogo" >> "$GITHUB_ENV"
+      - name: Confirmar a recuperação automática de uma réplica
+        run: |
+          sleep 11
+          id=$(docker compose ps -q backend | sed -n '1p')
+          antes=$(docker inspect -f '{{.RestartCount}}' "$id")
+          docker exec "$id" sh -c 'kill -TERM 1'
+          for i in {1..45}; do
+            atual=$(docker inspect -f '{{.RestartCount}}' "$id")
+            estado=$(docker inspect -f '{{.State.Health.Status}}' "$id")
+            if [ "$atual" -gt "$antes" ] && [ "$estado" = healthy ]; then break; fi
+            sleep 2
+          done
+          echo "Reinícios $antes -> $atual, estado $estado"
+          test "$atual" -gt "$antes" && test "$estado" = healthy
+      - name: Recriar os containers sem excluir o volume e consultar a mesma partida
+        run: |
+          docker compose down
+          docker compose up -d --wait --wait-timeout 180
+          curl -fsS --json '{"guess":"nuvem"}' "http://127.0.0.1:8081/api/guess/$JOGO" | jq -e '.result == "Correct"'
+      - name: Registrar o comportamento original para um ID inexistente
+        run: |
+          curl -sS -o /dev/null -w 'ID inexistente, HTTP %{http_code}\n' --json '{"guess":"sol"}' http://127.0.0.1:8081/api/guess/inexistente
+      - name: Testar a interface com o Cypress do projeto
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npx --no-install cypress run --config baseUrl=http://127.0.0.1:8081 --spec cypress/e2e/fulltest.cy.ts
+      - if: always()
+        run: docker compose down
