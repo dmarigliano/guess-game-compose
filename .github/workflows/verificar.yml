@@ -46,7 +46,8 @@ jobs:
             sleep 2
           done
           echo "Reinícios $antes -> $atual, estado $estado"
-          test "$atual" -gt "$antes" && test "$estado" = healthy
+          test "$atual" -gt "$antes"
+          test "$estado" = healthy
       - name: Recriar os containers sem excluir o volume e consultar a mesma partida
         run: |
           docker compose down
@@ -60,5 +61,31 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npx --no-install cypress run --config baseUrl=http://127.0.0.1:8081 --spec cypress/e2e/fulltest.cy.ts
+      - name: Trocar as tags sem modificar o código e conferir a partida
+        run: |
+          docker tag guess-game-backend:1.0.0 guess-game-backend:teste
+          docker tag guess-game-frontend:1.0.0 guess-game-frontend:teste
+          export BACKEND_IMAGE=guess-game-backend:teste
+          export FRONTEND_IMAGE=guess-game-frontend:teste
+          export POSTGRES_IMAGE=postgres:17
+          verificar_partida() {
+            curl -fsS --retry 8 --retry-all-errors --retry-delay 2 --json '{"guess":"nuvem"}' "http://127.0.0.1:8081/api/guess/$JOGO" | jq -e '.result == "Correct"'
+          }
+          conferir_imagem() {
+            for id in $(docker compose ps -q "$1"); do
+              imagem=$(docker inspect -f '{{.Config.Image}}' "$id")
+              echo "$1 usa $imagem"
+              test "$imagem" = "$2"
+            done
+            verificar_partida
+          }
+          docker compose up -d --no-deps --no-build --wait backend
+          conferir_imagem backend "$BACKEND_IMAGE"
+          docker compose up -d --no-deps --no-build --wait frontend
+          conferir_imagem frontend "$FRONTEND_IMAGE"
+          docker compose pull db
+          docker compose up -d --wait db
+          docker compose up -d --wait
+          conferir_imagem db "$POSTGRES_IMAGE"
       - if: always()
         run: docker compose down
