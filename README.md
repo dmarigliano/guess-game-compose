@@ -1,70 +1,83 @@
 # Jogo de adivinhação com Docker Compose
 
-**Abra [http://localhost:8081](http://localhost:8081) para jogar.** O Compose inicia quatro containers: um NGINX com o frontend React, duas réplicas do Flask e um Postgres. Os fontes do jogo vêm de [fams/guess_game, commit 2c15943](https://github.com/fams/guess_game/tree/2c159435e19104f7453e2e6001373ba891487de1).
+**Endereço do jogo após `docker compose up`** · [http://localhost:8081](http://localhost:8081)
 
-## Instalar e jogar
+Ao criar uma partida, o jogador recebe um ID. Quando tenta adivinhar a palavra, o palpite pode chegar a outra réplica do Flask. É por isso que as duas consultam a mesma tabela no PostgreSQL. O NGINX entrega o React e distribui as chamadas da API, sem expor o banco nem a porta do Flask ao navegador.
 
-1. Instale o [Docker Desktop](https://docs.docker.com/get-started/get-docker/) ou o [Docker Engine com o plugin Compose](https://docs.docker.com/compose/install/linux/). Use Docker Compose v2.20 ou superior. Inicie o Docker e confirme que `docker info` e `docker compose version` funcionam.
-2. Clone o repositório e inicie a pilha.
+O código do jogo é o do [projeto de Fernando Augusto Medeiros Silva](https://github.com/fams/guess_game/tree/2c159435e19104f7453e2e6001373ba891487de1). As mudanças desta unidade ficam na infraestrutura e na documentação.
 
-   ```sh
-   git clone https://github.com/dmarigliano/guess-game-compose.git
-   cd guess-game-compose
-   docker compose up -d --wait
-   docker compose ps
-   ```
+## Como jogar
 
-   Na primeira execução, o Docker baixa as bases e constrói as duas imagens da aplicação. É preciso acesso à internet. Os quatro containers devem aparecer como `healthy`. Em instalações que fornecem o Compose moderno como executável separado, use `docker-compose` no lugar de `docker compose`. O comando simples `docker-compose up` também constrói e inicia o jogo, com os logs no terminal.
-
-3. Abra a página inicial e clique em **Create a Game**. Digite uma palavra, clique em **Create Game** e copie o **Game ID**. Abra **Breaker**, informe o ID e tente adivinhar a palavra. Um acerto exibe **Result: Correct**.
-
-Apenas o NGINX publica uma porta, restrita à máquina local. Se a porta 8081 estiver ocupada, copie `.env.example` para `.env`, ajuste `HTTP_PORT` e rode o comando de subida novamente. Por exemplo, `HTTP_PORT=8082` muda o endereço para `http://localhost:8082`.
-
-## Como os serviços se comunicam
-
-| Componente | Escolha de design |
-| --- | --- |
-| Frontend e proxy | O [Dockerfile do frontend](frontend/Dockerfile) compila o React com Node 18.17.0 e o lockfile original. A imagem final leva o build estático e o NGINX. As rotas `/maker` e `/breaker` também abrem por link direto. |
-| API e balanceamento | No build, `REACT_APP_BACKEND_URL=/api` faz o navegador usar a mesma origem da página. O [NGINX](frontend/default.conf) remove o prefixo ao encaminhar a chamada. Por exemplo, `POST /api/create` chega ao Flask como `POST /create`. O upstream distribui as chamadas em *round-robin* e consulta o DNS interno do Docker a cada cinco segundos para acompanhar mudanças de IP ou de escala. |
-| Backend | O [Dockerfile do backend](backend/Dockerfile) usa Python 3.12 e executa o Flask com Gunicorn. Cada réplica tem um worker síncrono e sua própria conexão com o mesmo banco. Um jogo criado por uma réplica pode ser consultado pela outra. |
-| Postgres | O volume nomeado `pgdata` guarda os dados em `/var/lib/postgresql/data`. Na primeira inicialização, [um script SQL](db/01-game.sql) cria a tabela esperada pelo jogo antes que as réplicas tentem criá-la simultaneamente. |
-| Redes | A rede `web` liga NGINX e Flask. A rede interna `data` liga Flask e Postgres. O NGINX não tem acesso direto ao banco. |
-
-### Queda e recuperação
-
-O [Compose](docker-compose.yml) aguarda o Postgres aceitar conexões TCP antes de subir o Flask e aguarda a saúde das réplicas antes de iniciar o NGINX. Todos os serviços usam `restart: unless-stopped`, que reinicia processos encerrados por falha e respeita uma parada manual.
-
-O jogo mantém uma conexão aberta com o Postgres por worker. A cada sonda de `/health`, a [configuração do Gunicorn](backend/gunicorn.conf.py) testa essa mesma conexão com `SELECT 1`. Se o banco reiniciar e invalidar a sessão, o worker é substituído e abre uma nova conexão. Durante a recuperação do banco, tentativas de jogar podem falhar.
-
-## Verificar a instalação
-
-Os exemplos usam a porta padrão. A sonda deve retornar `{"status":"ok"}`. Para testar um jogo de ponta a ponta pela API, use o ID retornado no segundo comando.
+Use o [Docker Desktop](https://docs.docker.com/get-started/get-docker/) ou o [Docker Engine com Compose](https://docs.docker.com/compose/install/linux/). Confira se `docker info` e `docker compose version` funcionam. O roteiro usa Compose v2.20 ou posterior. Na primeira execução, o Docker precisa de internet para baixar as imagens e instalar as dependências.
 
 ```sh
-curl -fsS http://localhost:8081/api/health
-curl -fsS -H 'Content-Type: application/json' -d '{"password":"nuvem"}' http://localhost:8081/api/create
-curl -fsS -H 'Content-Type: application/json' -d '{"guess":"nuvem"}' http://localhost:8081/api/guess/SEU_GAME_ID
+git clone https://github.com/dmarigliano/guess-game-compose.git
+cd guess-game-compose
+docker compose up -d --wait
+docker compose ps
 ```
 
-O último comando deve devolver `{"result":"Correct"}`. Para observar o balanceamento no macOS ou Linux, faça várias chamadas e compare os campos `upstream=` nos logs. Com duas réplicas saudáveis, aparecem dois endereços distintos na porta 5000.
+Procure quatro contêineres saudáveis, um de frontend, dois de backend e um de banco. Se o Compose estiver instalado como executável separado, use `docker-compose` nos comandos. Para ver os logs no terminal, use `docker-compose up` e mantenha a janela aberta.
+
+1. Acesse [a página inicial](http://localhost:8081), clique em **Create a Game**, digite `nuvem` e clique em **Create Game**.
+2. Copie o **Game ID** e abra **Breaker**. Cole o identificador em **Game ID**.
+3. Em **Your Guess**, digite `sol` e clique em **Submit Guess**. A mensagem deve indicar que o palpite é curto.
+4. Apague `sol`, digite `nuvem` e envie. O resultado esperado é **Result: Correct**.
+
+Caso a porta esteja em uso, defina `HTTP_PORT=8082` em `.env`, repita a subida e use `http://localhost:8082`. Só o NGINX publica uma porta, restrita à máquina local.
+
+## O caminho de uma partida
+
+O [frontend](frontend/Dockerfile) usa Node 18.17.0 para compilar o React. A imagem final serve os arquivos estáticos pelo NGINX. Ao abrir `/maker` ou `/breaker` diretamente, o servidor entrega `index.html` para que o React reconheça a rota.
+
+Ao clicar em **Create Game**, o navegador envia `POST /api/create` para a mesma origem da página. O [NGINX](frontend/default.conf) retira o prefixo `/api` e encaminha `POST /create` a uma das réplicas. A distribuição segue a ordem circular (*round-robin*). O NGINX guarda a resposta do DNS do Docker por cinco segundos, o que permite acompanhar alterações nos endereços das réplicas.
+
+Cada [backend](backend/Dockerfile) roda Python 3.12 e um processo de trabalho do Gunicorn. A rede `web` liga os backends ao NGINX. A rede interna `data` liga os backends ao PostgreSQL. Como o NGINX só participa de `web`, ele não tem conexão direta com o banco.
+
+Na primeira inicialização, [o SQL](db/01-game.sql) cria a tabela antes de as réplicas abrirem suas conexões. O [Compose](docker-compose.yml) monta `pgdata` em `/var/lib/postgresql/data`. O volume continua disponível quando o contêiner do banco é substituído.
+
+### Recuperação após falhas
+
+Todos os serviços usam `restart: unless-stopped`. O Docker reinicia o contêiner quando o processo termina por falha. Uma parada manual é respeitada. O estado `unhealthy`, por si só, não reinicia o contêiner.
+
+Na subida, a API aguarda o banco aceitar conexões e o NGINX espera a API responder. Depois disso, cada chamada a `/health` faz o [Gunicorn](backend/gunicorn.conf.py) testar a conexão da própria réplica com `SELECT 1`. Se o PostgreSQL reiniciar e a sessão cair, o Gunicorn substitui o processo e abre outra conexão. Nessa janela, uma tentativa pode falhar.
+
+## Como conferir
+
+Para observar o balanceamento, execute na pasta do projeto em um terminal compatível com `sh`. Procure dois endereços distintos em `upstream=`, ambos na porta 5000.
 
 ```sh
 for i in 1 2 3 4 5 6; do curl -fsS http://localhost:8081/api/health; done
 docker compose logs --tail=30 frontend
 ```
 
-Para experimentar uma terceira réplica, execute `docker compose up -d --scale backend=3 --wait`. Aguarde a atualização do DNS e repita a verificação. Para retornar a duas, use `--scale backend=2`.
-
-Para verificar a persistência, guarde o ID de um jogo, execute os comandos abaixo na mesma pasta e tente a mesma palavra com o mesmo ID. O volume acompanha o nome do projeto Compose. A opção `down -v` apaga os dados.
+Para conferir a persistência, guarde o ID criado no navegador, execute os comandos abaixo e volte ao **Breaker**. Informe o mesmo ID e a mesma palavra. Usar um novo ID só testa a criação de outra partida.
 
 ```sh
 docker compose down
 docker compose up -d --wait
 ```
 
+Use a mesma pasta e o mesmo nome de projeto. A opção `down -v` apaga o volume com as partidas.
+
+Para testar a interface com o [Cypress do projeto](frontend/cypress/e2e/fulltest.cy.ts), use um terminal com Node e npm. Este passo é opcional.
+
+```sh
+cd frontend
+npm ci
+npx cypress run --config baseUrl=http://127.0.0.1:8081 --spec cypress/e2e/fulltest.cy.ts
+cd ..
+```
+
+## O que foi verificado
+
+Na [execução de 22/12/2026](https://github.com/dmarigliano/guess-game-compose/actions/runs/51163842870), o NGINX enviou consultas de saúde a dois endereços diferentes. Uma réplica do Flask voltou a responder após o encerramento do processo. A mesma partida continuou acessível depois de recriar os contêineres e trocar, uma por vez, as tags dos três serviços. Para o frontend e o backend, o teste aplicou novas tags às mesmas imagens locais. Para o banco, a troca foi de `postgres:17.11` para `postgres:17`. Os dois testes do Cypress passaram.
+
+Há uma limitação no jogo original. Com um ID que não existe, o [acesso ao PostgreSQL](repository/postgres.py) devolve `None`. A [rota de palpite](guess/game_routes.py) tenta ler a senha desse resultado e a API devolve HTTP 500. O teste automatizado registra esse retorno separadamente. A implementação do jogo foi mantida como fornecida para a Unidade I.
+
 ## Atualizar um componente
 
-O arquivo opcional `.env` seleciona as imagens. Para começar, execute `cp .env.example .env`. O Compose também funciona com os valores padrão.
+O arquivo opcional `.env` seleciona as imagens. Se ainda não houver um `.env`, crie-o com `cp .env.example .env`. O Compose também funciona com os valores padrão.
 
 | Variável | Padrão | Componente atualizado |
 | --- | --- | --- |
@@ -79,11 +92,11 @@ docker compose pull --policy always backend
 docker compose up -d --no-deps --no-build --wait backend
 ```
 
-Se a nova tag já estiver presente no Docker local, basta o segundo comando. As imagens da aplicação usam `pull_policy: never` na subida normal para que o primeiro build use os Dockerfiles do repositório. Para voltar à imagem anterior, restaure a tag anterior no `.env` e repita a recriação.
+Se a nova tag já estiver presente no Docker local, basta o segundo comando. Na subida normal, `pull_policy: never` evita procurar no registro as tags locais do frontend e do backend. Se não estiverem disponíveis, o Compose usa os Dockerfiles. Para voltar à imagem anterior, restaure a tag anterior no `.env` e repita a recriação.
 
 **Construir uma versão local.** Por exemplo, altere `FRONTEND_IMAGE` para `guess-game-frontend:1.1.0` no `.env`, execute `docker compose build --pull frontend` e depois `docker compose up -d --no-deps --no-build --wait frontend`. O mesmo procedimento vale para `BACKEND_IMAGE` e `backend`.
 
-**Postgres.** Antes da atualização, faça um backup. Para uma atualização dentro da série 17, selecione uma tag 17.x publicada em `POSTGRES_IMAGE` e aplique-a. O container usa o mesmo volume ao voltar.
+**Postgres.** Antes da atualização, faça um backup. Para uma atualização dentro da série 17, selecione uma tag 17.x publicada em `POSTGRES_IMAGE` e aplique-a. O contêiner usa o mesmo volume ao voltar.
 
 ```sh
 docker compose exec -T db pg_dump -U guess_game -d guess_game > backup.sql
